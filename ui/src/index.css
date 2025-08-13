@@ -1,0 +1,65 @@
+@import 'tailwindcss';
+@plugin "daisyui";
+
+html, body, #root { 
+  height: 100%; 
+  margin: 0; 
+}
+
+* { 
+  box-sizing: border-box; 
+}
+
+/* Custom animations for toast notifications */
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fade-out-down {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.95);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.3s ease-out;
+}
+
+.animate-fade-out-down {
+  animation: fade-out-down 0.2s ease-in;
+}
+
+/* Smooth transitions for UI components */
+.transition-all {
+  transition: all 0.2s ease-in-out;
+}
+
+/* Custom scrollbar for stats panel */
+.stats-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.stats-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stats-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+
+.stats-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
