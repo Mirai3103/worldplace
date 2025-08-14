@@ -115,8 +115,10 @@ export default function WorldPlaceGL(props: Props) {
   let mapRenderer: MapRenderer;
 
   // WebSocket integration
+  const useSSL = import.meta.env.VITE_USE_SSL == true;
+  const host = import.meta.env.VITE_BACKEND_HOST || "localhost:8080";
   const wsClient = createWebSocket({
-    url: "ws://localhost:8080/ws",
+    url: `${useSSL ? "wss" : "ws"}://${host}/ws`,
     reconnectInterval: 3000,
     maxReconnectAttempts: 5,
     pingInterval: 30000,

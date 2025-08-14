@@ -40,8 +40,10 @@ export class WorldPlaceWebSocket {
   public onConnectionInfo: ((info: ConnectionInfoData) => void) | null = null;
 
   constructor(config: Partial<WebSocketConfig> = {}) {
+    const useSSL = import.meta.env.VITE_USE_SSL == true;  
+    const host = import.meta.env.VITE_BACKEND_HOST || "localhost:8080";
     this.config = {
-      url: "ws://localhost:8080/ws",
+      url: `${useSSL ? "wss" : "ws"}://${host}/ws`,
       reconnectInterval: 5000,
       maxReconnectAttempts: 10,
       pingInterval: 30000,
