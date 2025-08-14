@@ -11,6 +11,64 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bulkInsertPixelHistory = `-- name: BulkInsertPixelHistory :exec
+WITH src AS (
+  SELECT 
+    NOW()                AS time,
+    unnest($1::int4[])  AS ix,
+    unnest($2::int4[])  AS iy,
+    unnest($3::int4[]) AS color_rgb
+)
+INSERT INTO pixel_history (time, ix, iy, color_rgb, user_id)
+SELECT time, ix, iy, color_rgb, NULL::uuid
+FROM src
+`
+
+type BulkInsertPixelHistoryParams struct {
+	Ix  []int32 `json:"ix"`
+	Iy  []int32 `json:"iy"`
+	Rgb []int32 `json:"rgb"`
+}
+
+func (q *Queries) BulkInsertPixelHistory(ctx context.Context, arg BulkInsertPixelHistoryParams) error {
+	_, err := q.db.Exec(ctx, bulkInsertPixelHistory, arg.Ix, arg.Iy, arg.Rgb)
+	return err
+}
+
+const bulkUpsertPixelsCurrent = `-- name: BulkUpsertPixelsCurrent :exec
+WITH src AS (
+  SELECT 
+    unnest($1::int4[])  AS ix,
+    unnest($2::int4[])  AS iy,
+    unnest($3::int4[]) AS color_rgb,
+    NOW()                AS updated_at,
+    NULLIF(unnest($4::uuid[]), '00000000-0000-0000-0000-000000000000') AS updated_by
+)
+INSERT INTO pixels_current (ix, iy, color_rgb, updated_at, updated_by)
+SELECT ix, iy, color_rgb, updated_at, updated_by FROM src
+ON CONFLICT (ix, iy) DO UPDATE
+SET color_rgb = EXCLUDED.color_rgb,
+    updated_at = EXCLUDED.updated_at,
+    updated_by = EXCLUDED.updated_by
+`
+
+type BulkUpsertPixelsCurrentParams struct {
+	Ix  []int32       `json:"ix"`
+	Iy  []int32       `json:"iy"`
+	Rgb []int32       `json:"rgb"`
+	U   []pgtype.UUID `json:"u"`
+}
+
+func (q *Queries) BulkUpsertPixelsCurrent(ctx context.Context, arg BulkUpsertPixelsCurrentParams) error {
+	_, err := q.db.Exec(ctx, bulkUpsertPixelsCurrent,
+		arg.Ix,
+		arg.Iy,
+		arg.Rgb,
+		arg.U,
+	)
+	return err
+}
+
 const getPixelsInWindow = `-- name: GetPixelsInWindow :many
 SELECT ix, iy, color_rgb, updated_at, updated_by FROM pixels_current WHERE ix >= $1 AND ix <= $2 AND iy >= $3 AND iy <= $4
 `

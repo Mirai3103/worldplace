@@ -180,32 +180,33 @@ func (c *Client) handleBulkPlacePixels(msg Message) {
 			Iy:       pixel.Y,
 			ColorRgb: pixel.Color,
 		}
-		err := c.Hub.store.BulkPlacePixels(ctx, params)
-		if err != nil {
-			log.Printf("Client %s bulk place pixels error: %v", c.ID, err)
-			c.sendError("DATABASE_ERROR", "Failed to bulk place pixels")
-			return
-		}
+	}
 
-		log.Printf("Client %s bulk placed %d pixels", c.ID, len(data))
+	err := c.Hub.store.BulkPlacePixels(ctx, params)
+	if err != nil {
+		log.Printf("Client %s bulk place pixels error: %v", c.ID, err)
+		c.sendError("DATABASE_ERROR", "Failed to bulk place pixels")
+		return
+	}
 
-		// Broadcast pixel update
-		for _, pixel := range data {
-			c.Hub.BroadcastPixelUpdate(pixel.X, pixel.Y, pixel.Color)
-		}
+	log.Printf("Client %s bulk placed %d pixels", c.ID, len(data))
 
-		response := Message{
-			Type:      MessageTypeBulkPlacePixels,
-			Timestamp: time.Now().Unix(),
-			ID:        msg.ID,
-		}
+	// Broadcast pixel updates
+	for _, pixel := range data {
+		c.Hub.BroadcastPixelUpdate(pixel.X, pixel.Y, pixel.Color)
+	}
 
-		select {
-		case c.Send <- response:
-			log.Printf("Client %s sent bulk place pixels response", c.ID)
-		default:
-			log.Printf("Client %s send channel full", c.ID)
-		}
+	response := Message{
+		Type:      MessageTypeBulkPlacePixels,
+		Timestamp: time.Now().Unix(),
+		ID:        msg.ID,
+	}
+
+	select {
+	case c.Send <- response:
+		log.Printf("Client %s sent bulk place pixels response", c.ID)
+	default:
+		log.Printf("Client %s send channel full", c.ID)
 	}
 }
 

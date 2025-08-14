@@ -11,6 +11,8 @@ import (
 )
 
 type Querier interface {
+	BulkInsertPixelHistory(ctx context.Context, arg BulkInsertPixelHistoryParams) error
+	BulkUpsertPixelsCurrent(ctx context.Context, arg BulkUpsertPixelsCurrentParams) error
 	CreateUser(ctx context.Context, name *string) (User, error)
 	GetPixelsInWindow(ctx context.Context, arg GetPixelsInWindowParams) ([]PixelsCurrent, error)
 	GetUser(ctx context.Context, id pgtype.UUID) (User, error)

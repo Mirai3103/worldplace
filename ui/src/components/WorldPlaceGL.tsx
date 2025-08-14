@@ -20,6 +20,7 @@ import { createWebSocket } from "../websocket/client";
 import { worldPlaceAPI, WorldPlaceAPI } from "../api/client";
 import type { PixelUpdateData, CanvasData } from "../websocket/types";
 import { DaisyToast } from "../lib/toast";
+import { MapStorageService, type MapPosition } from "../utils/mapStorage";
 
 export type { Pixel };
 
@@ -115,7 +116,7 @@ export default function WorldPlaceGL(props: Props) {
   let mapRenderer: MapRenderer;
 
   // WebSocket integration
-  const useSSL = import.meta.env.VITE_USE_SSL == true;
+  const useSSL = import.meta.env.VITE_USE_SSL == "true";
   const host = import.meta.env.VITE_BACKEND_HOST || "localhost:8080";
   const wsClient = createWebSocket({
     url: `${useSSL ? "wss" : "ws"}://${host}/ws`,
@@ -389,11 +390,19 @@ export default function WorldPlaceGL(props: Props) {
     const ml = await import("maplibre-gl");
     maplibregl = (ml as any).default ?? ml;
 
+    // Try to restore saved position, fallback to props or defaults
+    const savedPosition = MapStorageService.restorePosition();
+    const initialPosition = savedPosition || {
+      lng: props.defaultView?.lng ?? 0,
+      lat: props.defaultView?.lat ?? 20,
+      zoom: props.defaultView?.zoom ?? 4
+    };
+
     map = new maplibregl.Map({
       container: mapEl,
       style: "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json",
-      center: [props.defaultView?.lng ?? 0, props.defaultView?.lat ?? 20],
-      zoom: props.defaultView?.zoom ?? 4,
+      center: [initialPosition.lng, initialPosition.lat],
+      zoom: initialPosition.zoom,
       maxZoom: 20,
       antialias: true,
     });
@@ -418,6 +427,31 @@ export default function WorldPlaceGL(props: Props) {
       scheduleRender();
     });
 
+    // Position saving with debouncing
+    let savePositionTimer: number;
+    const saveCurrentPosition = (() => {
+      let isSaving = false;
+      
+      return () => {
+        if (isSaving) return;
+        isSaving = true;
+        
+        clearTimeout(savePositionTimer);
+        savePositionTimer = setTimeout(() => {
+          const center = map.getCenter();
+          const zoom = map.getZoom();
+          
+          MapStorageService.savePosition({
+            lng: center.lng,
+            lat: center.lat,
+            zoom: zoom
+          });
+          
+          isSaving = false;
+        }, 1000); // Save after 1 second of inactivity
+      };
+    })();
+
     // Optimized map event handlers with throttling
     let zoomTimer = 0;
     const handleZoom = () => {
@@ -425,6 +459,7 @@ export default function WorldPlaceGL(props: Props) {
       
       zoomTimer = requestAnimationFrame(() => {
         scheduleRender();
+        saveCurrentPosition(); // Save position on zoom
         zoomTimer = 0;
       });
     };
@@ -435,6 +470,7 @@ export default function WorldPlaceGL(props: Props) {
       
       moveTimer = requestAnimationFrame(() => {
         scheduleRender();
+        saveCurrentPosition(); // Save position on move
         moveTimer = 0;
       });
     };
@@ -551,6 +587,9 @@ export default function WorldPlaceGL(props: Props) {
           subscribeToViewport();
           isThrottled = false;
         }, 500); // Reduced delay for better responsiveness
+        
+        // Save position on viewport change
+        saveCurrentPosition();
       };
     })();
 
@@ -570,6 +609,7 @@ export default function WorldPlaceGL(props: Props) {
       // Cancel any pending operations
       if (renderTimer) cancelAnimationFrame(renderTimer);
       clearTimeout(subscribeTimer);
+      clearTimeout(savePositionTimer);
       
       // Remove event listeners
       window.removeEventListener("mouseup", stopDragging);
@@ -607,6 +647,7 @@ export default function WorldPlaceGL(props: Props) {
 
   // Global debug functions
   (window as any).paintAtIndex = paintAtIndex;
+  (window as any).commitChanges = commitChanges;
   (window as any).clearAllPixels = () => {
     pixelManager?.clear();
   };

@@ -40,7 +40,7 @@ export class WorldPlaceWebSocket {
   public onConnectionInfo: ((info: ConnectionInfoData) => void) | null = null;
 
   constructor(config: Partial<WebSocketConfig> = {}) {
-    const useSSL = import.meta.env.VITE_USE_SSL == true;  
+    const useSSL = import.meta.env.VITE_USE_SSL == "true";  
     const host = import.meta.env.VITE_BACKEND_HOST || "localhost:8080";
     this.config = {
       url: `${useSSL ? "wss" : "ws"}://${host}/ws`,
@@ -286,8 +286,27 @@ export class WorldPlaceWebSocket {
     this.sendMessage("place_pixel", data);
   }
   public bulkPlacePixels(pixels: PlacePixelData[]): void {
-    this.sendMessage("bulk_place_pixels", pixels);
+    const seen = new Set<string>();
+    const out: PlacePixelData[] = [];
+  
+    // duyệt ngược để giữ pixel cuối
+    for (let i = pixels.length - 1; i >= 0; i--) {
+      const p = pixels[i];
+      const key = `${p.x},${p.y}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(p);
+      }
+    }
+  
+    out.reverse(); // khôi phục thứ tự logic
+  
+    if (out.length !== pixels.length) {
+      console.warn(`Dropped ${pixels.length - out.length} duplicate pixels`);
+    }
+    this.sendMessage("bulk_place_pixels", out);
   }
+  
 
   public subscribeToArea(xMin: number, xMax: number, yMin: number, yMax: number): void {
     const data: SubscribeAreaData = {

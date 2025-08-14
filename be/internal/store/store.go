@@ -79,29 +79,37 @@ func (s *Store) PutPixelIntoIndex(ctx context.Context, ix, iy, colorRgb int32) e
 }
 
 func (s *Store) BulkPlacePixels(ctx context.Context, pixels []database.PutPixelIntoIndexParams) error {
+	if len(pixels) == 0 {
+		return nil
+	}
+	ix := make([]int32, len(pixels))
+	iy := make([]int32, len(pixels))
+	rgb := make([]int32, len(pixels))
+	u := make([]pgtype.UUID, len(pixels))
+
+	for i, p := range pixels {
+		ix[i], iy[i], rgb[i] = p.Ix, p.Iy, p.ColorRgb
+		u[i] = pgtype.UUID{Valid: false}
+	}
+
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+
 	qtx := s.q.WithTx(tx)
 
-	for _, pixel := range pixels {
-		pixel.UpdatedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
-		err = qtx.PutPixelIntoIndex(ctx, pixel)
-		if err != nil {
-			return err
-		}
-		err = qtx.RecordPixelByIndex(ctx, database.RecordPixelByIndexParams{
-			Time:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
-			Ix:       pixel.Ix,
-			Iy:       pixel.Iy,
-			ColorRgb: pixel.ColorRgb,
-			UserID:   pgtype.UUID{Valid: false},
-		})
-		if err != nil {
-			return err
-		}
+	if err := qtx.BulkUpsertPixelsCurrent(ctx, database.BulkUpsertPixelsCurrentParams{
+		Ix: ix, Iy: iy, Rgb: rgb, U: u,
+	}); err != nil {
+		return err
+	}
+
+	if err := qtx.BulkInsertPixelHistory(ctx, database.BulkInsertPixelHistoryParams{
+		Ix: ix, Iy: iy, Rgb: rgb,
+	}); err != nil {
+		return err
 	}
 
 	return tx.Commit(ctx)
