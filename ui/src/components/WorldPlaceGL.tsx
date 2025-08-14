@@ -11,10 +11,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 // Core modules
 import { PixelManager, type Pixel } from "./core/PixelManager";
 import { MapRenderer } from "./core/MapRenderer";
-import { PerformanceMonitor, perf } from "./core/PerformanceMonitor";
 
 // UI components
-import StatsPanel, { type StatsData } from "./ui/StatsPanel";
 import { Paintbrush, X, Droplet } from "lucide-solid";
 
 // External services
@@ -69,30 +67,16 @@ export default function WorldPlaceGL(props: Props) {
   const [color, setColor] = createSignal("#000000");
   const [wsConnected, setWsConnected] = createSignal(false);
   const [paintOpen, setPaintOpen] = createSignal(false);
-  
-  // Performance state with optimized updates
-  const [stats, setStats] = createSignal<StatsData>({
-    fps: 0,
-    pixelCount: 0,
-    zoom: 0,
-    renderMode: "vector",
-    visiblePixels: 0,
-    wsConnected: false,
-    clientId: "",
-  });
+  const [totalPendingCount, setTotalPendingCount] = createSignal(0);
+
   
   // Use Map/Set for better performance than string keys
   const pending = new Map<bigint, { x: number; y: number; color: string }>();
   const pendingDeletes = new Set<bigint>();
   
-  // Memoized computations
-  const hasPendingChanges = createMemo(() => 
-    pending.size > 0 || pendingDeletes.size > 0
-  );
+ 
   
-  const totalPendingCount = createMemo(() => 
-    pending.size + pendingDeletes.size
-  );
+ 
   // Batched UI state updates for better performance
   const openPaintPanel = () => {
     batch(() => {
@@ -105,6 +89,12 @@ export default function WorldPlaceGL(props: Props) {
     batch(() => {
       setPaintOpen(false);
       setDrawEnabled(false);
+      pending.values().forEach((p) => {
+        pixelManager.deletePixel(p.x, p.y);
+      });
+      pending.clear();
+      pendingDeletes.clear();
+      setTotalPendingCount(0);
     });
   };
 
@@ -123,7 +113,6 @@ export default function WorldPlaceGL(props: Props) {
   // Core instances
   let pixelManager: PixelManager;
   let mapRenderer: MapRenderer;
-  let performanceMonitor: PerformanceMonitor;
 
   // WebSocket integration
   const wsClient = createWebSocket({
@@ -143,7 +132,6 @@ export default function WorldPlaceGL(props: Props) {
   let lastDragPoint: { lng: number; lat: number } | null = null;
   
   // Performance monitoring state
-  let frameCount = 0;
   let lastFpsUpdate = performance.now();
 
   // Viewport subscription
@@ -163,25 +151,6 @@ export default function WorldPlaceGL(props: Props) {
       props.onPlacePixel?.(pixels);
     });
 
-    // Initialize performance monitor with optimized callback
-    performanceMonitor = new PerformanceMonitor((metrics) => {
-      // Only update stats at most once per second to reduce overhead
-      const now = performance.now();
-      if (now - lastFpsUpdate > 1000) {
-        updateStats({
-          fps: metrics.fps,
-          memoryInfo: {
-            pixelCache: pixelManager.getMemoryInfo(),
-            renderer: mapRenderer?.getMemoryInfo() || {
-              featurePoolSize: 0,
-              activeFeatures: 0,
-            },
-          },
-        });
-        lastFpsUpdate = now;
-      }
-    });
-    performanceMonitor.start();
 
     // Initialize map renderer after map is ready
     if (map) {
@@ -206,11 +175,8 @@ export default function WorldPlaceGL(props: Props) {
       if (pixels.length === lastRenderCount && pixels.length === 0) return;
       lastRenderCount = pixels.length;
 
-      const timer = perf.time("Render Pixels");
       mapRenderer.render(pixels);
-      timer.endIf(10); // Warn if render takes > 10ms
 
-      performanceMonitor.recordRender();
     };
   })();
 
@@ -236,13 +202,8 @@ export default function WorldPlaceGL(props: Props) {
     }
     
     const updates = Array.from(pending.values());
-    const deletes = Array.from(pendingDeletes.values()).map((k) => {
-      const x = Number(k >> 32n);
-      const y = Number(k & 0xFFFFFFFFn);
-      return { x, y };
-    });
-
-    if (!hasPendingChanges()) {
+ 
+    if (totalPendingCount() === 0) {
       DaisyToast.info("No changes", "No pixels to send");
       return;
     }
@@ -262,6 +223,7 @@ export default function WorldPlaceGL(props: Props) {
     batch(() => {
       pending.clear();
       pendingDeletes.clear();
+      setTotalPendingCount(0);
     });
     
     DaisyToast.success("Committed", `Sent ${total} changes to server`);
@@ -273,6 +235,7 @@ export default function WorldPlaceGL(props: Props) {
   
   function paintAtIndex(ix: number, iy: number, col: string) {
     const currentColor = pixelManager.getPixel(ix, iy);
+
     if (currentColor === col) return;
 
     pixelManager.setPixel(ix, iy, col);
@@ -282,10 +245,9 @@ export default function WorldPlaceGL(props: Props) {
     batch(() => {
       pending.set(key, { x: ix, y: iy, color: col });
       pendingDeletes.delete(key); // remove from delete queue if was marked for deletion
+      setTotalPendingCount(pending.size + pendingDeletes.size);
     });
 
-    performanceMonitor.recordPixelUpdate();
-    updateStats({ pixelCount: pixelManager.getPixelCount() });
     scheduleRender();
   }
 
@@ -303,11 +265,6 @@ export default function WorldPlaceGL(props: Props) {
         if (bounds) {
           const visiblePixels = pixelManager.getPixelsInBounds(bounds);
           updatePixelDisplay(visiblePixels);
-          
-          // Batch stats update
-          batch(() => {
-            updateStats({ visiblePixels: visiblePixels.length });
-          });
         }
         isScheduled = false;
         renderTimer = 0;
@@ -320,12 +277,10 @@ export default function WorldPlaceGL(props: Props) {
     const colorHex = WorldPlaceAPI.rgbToHex(update.color);
     pixelManager.setPixel(update.x, update.y, colorHex, true); // fromWebSocket = true
 
-    performanceMonitor.recordWebSocketMessage();
     scheduleRender(); // Ensure visual update
   };
   const handleCanvasData = (data: CanvasData) => {
     // Performance optimization: batch operations
-    const timer = perf.time("Canvas Data Update");
     
     // 1) Fast clear: only clear pixels in bounds
     const bounds = {
@@ -344,14 +299,19 @@ export default function WorldPlaceGL(props: Props) {
     for (const pixel of data.pixels) {
       const colorHex = WorldPlaceAPI.rgbToHex(pixel.color);
       pixelManager.setPixel(pixel.x, pixel.y, colorHex, true);
+      // remove from pending if it exists
+      pending.delete(packCoords(pixel.x, pixel.y));
+      pendingDeletes.delete(packCoords(pixel.x, pixel.y));
     }
-  
-    timer.endIf(50); // Warn if canvas update takes > 50ms
-    
-    // Batch UI updates
-    batch(() => {
-      updateStats({ pixelCount: pixelManager.getPixelCount() });
+    // recover pending pixels
+    pending.values().forEach((p) => {
+      pixelManager.setPixel(p.x, p.y, p.color, false);
     });
+
+    setTotalPendingCount(pending.size + pendingDeletes.size);
+  
+    
+  
     
     scheduleRender();
   };
@@ -401,27 +361,6 @@ export default function WorldPlaceGL(props: Props) {
   };
 
   // Optimized stats update helper with reduced object allocation
-  const updateStats = (() => {
-    let pendingUpdate: Partial<StatsData> | null = null;
-    let updateTimer = 0;
-    
-    const flushUpdate = () => {
-      if (pendingUpdate) {
-        setStats(prev => ({ ...prev, ...pendingUpdate }));
-        pendingUpdate = null;
-      }
-      updateTimer = 0;
-    };
-    
-    return (partial: Partial<StatsData>) => {
-      // Batch multiple stats updates together
-      pendingUpdate = pendingUpdate ? { ...pendingUpdate, ...partial } : partial;
-      
-      if (!updateTimer) {
-        updateTimer = requestAnimationFrame(flushUpdate);
-      }
-    };
-  })();
 
   // Setup WebSocket handlers
   wsClient.ws.onPixelUpdate = handlePixelUpdate;
@@ -434,7 +373,6 @@ export default function WorldPlaceGL(props: Props) {
   wsClient.ws.onConnectionInfo = (info) => {
     console.log("WebSocket connected:", info);
     setWsConnected(true);
-    updateStats({ wsConnected: true, clientId: info.client_id });
     DaisyToast.info(
       "WebSocket connected",
       `WebSocket connected with client ID ${info.client_id}`,
@@ -444,30 +382,6 @@ export default function WorldPlaceGL(props: Props) {
     );
   };
 
-  // Monitor WebSocket connection state
-  // createEffect(() => {
-  //   const connected = wsClient.isConnected();
-  //   const clientId = wsClient.clientId();
-  //   const wsStats = wsClient.stats();
-
-  //   updateStats({
-  //     wsConnected: connected,
-  //     clientId,
-  //     serverStats: { latency: wsStats.latency },
-  //   });
-
-  //   if (!connected && wsConnected()) {
-  //     DaisyToast.error(
-  //       "WebSocket disconnected",
-  //       `WebSocket disconnected with client ID ${clientId}`,
-  //       {
-  //         duration: 3000,
-  //       }
-  //     );
-  //   }
-
-  //   setWsConnected(connected);
-  // });
 
   onMount(async () => {
     const ml = await import("maplibre-gl");
@@ -508,10 +422,6 @@ export default function WorldPlaceGL(props: Props) {
       if (zoomTimer) return;
       
       zoomTimer = requestAnimationFrame(() => {
-        updateStats({
-          zoom: map.getZoom(),
-          renderMode: mapRenderer?.getMemoryInfo().renderMode || "vector",
-        });
         scheduleRender();
         zoomTimer = 0;
       });
@@ -607,11 +517,10 @@ export default function WorldPlaceGL(props: Props) {
           if (!ev.ctrlKey && !ev.metaKey) {
             ev.preventDefault();
             pixelManager?.clear();
-            updateStats({ pixelCount: 0 });
           }
           break;
         case 'enter':
-          if (hasPendingChanges()) {
+          if (totalPendingCount() > 0) {
             ev.preventDefault();
             commitChanges();
           }
@@ -653,36 +562,12 @@ export default function WorldPlaceGL(props: Props) {
       }
     });
 
-    // Optimized stats fetching with error handling
-    let statsErrorCount = 0;
-    const MAX_STATS_ERRORS = 3;
-    
-    const fetchServerStats = async () => {
-      try {
-        const serverStats = await worldPlaceAPI.getStats();
-        updateStats({ serverStats });
-        statsErrorCount = 0; // Reset error count on success
-      } catch (error) {
-        statsErrorCount++;
-        if (statsErrorCount <= MAX_STATS_ERRORS) {
-          console.warn(`Failed to fetch stats (${statsErrorCount}/${MAX_STATS_ERRORS}):`, error);
-        }
-        
-        // Stop fetching if too many errors
-        if (statsErrorCount >= MAX_STATS_ERRORS) {
-          clearInterval(statsInterval);
-          console.warn("Stopped fetching server stats due to repeated failures");
-        }
-      }
-    };
-    
-    const statsInterval = setInterval(fetchServerStats, 5000);
+
 
     onCleanup(() => {
       // Cancel any pending operations
       if (renderTimer) cancelAnimationFrame(renderTimer);
       clearTimeout(subscribeTimer);
-      clearInterval(statsInterval);
       
       // Remove event listeners
       window.removeEventListener("mouseup", stopDragging);
@@ -706,7 +591,6 @@ export default function WorldPlaceGL(props: Props) {
       // Cleanup core components
       pixelManager?.destroy();
       mapRenderer?.destroy();
-      performanceMonitor?.destroy();
 
       // Cleanup map and WebSocket
       map?.remove?.();
@@ -715,6 +599,7 @@ export default function WorldPlaceGL(props: Props) {
       // Clear pending operations
       pending.clear();
       pendingDeletes.clear();
+      setTotalPendingCount(0);
     });
   });
 
@@ -722,7 +607,6 @@ export default function WorldPlaceGL(props: Props) {
   (window as any).paintAtIndex = paintAtIndex;
   (window as any).clearAllPixels = () => {
     pixelManager?.clear();
-    updateStats({ pixelCount: 0 });
   };
   (window as any).connectWebSocket = () => wsClient.connect();
   (window as any).disconnectWebSocket = () => wsClient.disconnect();
@@ -752,9 +636,6 @@ export default function WorldPlaceGL(props: Props) {
   // Removed debug log for production performance
   return (
     <div class="h-full relative">
-      {/* Stats Panel */}
-      <StatsPanel stats={stats()} />
-
       {/* Floating Paint button (bottom-center) */}
       <div class="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center">
         <button
@@ -799,10 +680,10 @@ export default function WorldPlaceGL(props: Props) {
             <div class="badge">{color()}</div>
             <button
               class={`btn btn-sm ml-auto ${
-                hasPendingChanges() ? 'btn-primary' : 'btn-disabled'
+                totalPendingCount() > 0 ? 'btn-primary' : 'btn-disabled'
               }`}
               onClick={commitChanges}
-              disabled={!hasPendingChanges()}
+              disabled={totalPendingCount() === 0}
             >
               Commit ({totalPendingCount()})
             </button>

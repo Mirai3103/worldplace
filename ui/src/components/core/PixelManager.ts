@@ -82,6 +82,7 @@ class LRUPixelCache {
   }
 
   clear(): void {
+    console.log("clear cache", this.cache.size);
     this.cache.clear();
   }
 
@@ -225,6 +226,7 @@ export class PixelManager {
     }
   }
 
+
   getPixel(x: number, y: number): string | undefined {
     return this.cache.get(x, y);
   }
@@ -234,10 +236,15 @@ export class PixelManager {
   }
 
   deletePixel(x: number, y: number): boolean {
-    return this.cache.delete(x, y);
+    let ok= this.cache.delete(x, y);
+    if (ok) {
+      this.onPixelUpdate?.([{ x, y, color: "transparent" }]);
+    }
+    return ok;
   }
 
   getPixelsInBounds(bounds: Bounds): Pixel[] {
+
     return this.cache.getPixelsInBounds(bounds);
   }
 
