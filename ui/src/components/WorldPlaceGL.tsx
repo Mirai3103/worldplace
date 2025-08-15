@@ -160,7 +160,7 @@ export default function WorldPlaceGL(props: Props) {
       mapRenderer = new MapRenderer(map, mapEl, {
         pixelAreaM2: PIXEL_AREA_M2,
         canvasThreshold: {
-          zoom: 16,
+          zoom: 12,
           pixelCount: 2000,
         },
       });
@@ -414,11 +414,7 @@ export default function WorldPlaceGL(props: Props) {
 
     map.on("style.load", () => {
       // Hide labels
-      for (const layer of map.getStyle().layers) {
-        if (layer.type === "symbol") {
-          map.setLayoutProperty(layer.id, "visibility", "none");
-        }
-      }
+     
 
       // Initialize core components after map is ready
       initializeCoreComponents();

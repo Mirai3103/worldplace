@@ -235,16 +235,12 @@ export class MapRenderer {
   }
 
   render(pixels: Pixel[]): void {
-    const startTime = performance.now();
-    
     if (this.useCanvasMode) {
       this.renderCanvas(pixels);
     } else {
       this.renderVector(pixels);
     }
     
-    const endTime = performance.now();
-    console.log(`Render: ${pixels.length} pixels, ${(endTime - startTime).toFixed(2)}ms, ${this.useCanvasMode ? 'Canvas' : 'Vector'} mode`);
   }
 
   private renderVector(pixels: Pixel[]): void {
@@ -289,6 +285,7 @@ export class MapRenderer {
   }
 
   private renderPixelOnCanvas(pixel: Pixel): void {
+    console.log('renderPixelOnCanvas', pixel);
     const x0 = this.indexToMeter(pixel.x);
     const y0 = this.indexToMeter(pixel.y);
     const x1 = x0 + this.SIDE_M;
@@ -304,7 +301,7 @@ export class MapRenderer {
     const height = bottomRight.y - topLeft.y;
     
     // Don't render if too small
-    if (width < 0.5 || height < 0.5) return;
+    if (width < 0.3 || height < 0.3) return;
     
     this.canvasCtx.fillStyle = pixel.color;
     this.canvasCtx.fillRect(topLeft.x, topLeft.y, width, height);

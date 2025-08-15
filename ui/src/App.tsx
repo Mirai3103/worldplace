@@ -3,7 +3,6 @@ import { Toaster } from "solid-sonner";
 import { DaisyToast } from "./lib/toast";
 export default function App() {
   const handlePlacePixel = (pixels: Pixel[]) => {
-    console.log(`App: Pixel placed at (${pixels[0].x}, ${pixels[0].y}) with color ${pixels[0].color}`);
    
   };
 
