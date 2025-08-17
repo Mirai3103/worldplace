@@ -74,6 +74,8 @@ export class ProjectionUtils {
 
 // Main MapRenderer class
 export class MapRenderer {
+  public readonly TILE_SIZE = 1024;
+
   private map: any;
   private canvas: HTMLCanvasElement;
   private canvasCtx: CanvasRenderingContext2D;
@@ -182,7 +184,6 @@ export class MapRenderer {
       this.canvas.style.display = 'none';
     }
     
-    console.log(`Switched to ${useCanvas ? 'Canvas' : 'Vector'} mode at zoom ${this.map.getZoom().toFixed(1)}`);
   }
 
   getVisibleBounds(): Bounds | null {
@@ -285,7 +286,6 @@ export class MapRenderer {
   }
 
   private renderPixelOnCanvas(pixel: Pixel): void {
-    console.log('renderPixelOnCanvas', pixel);
     const x0 = this.indexToMeter(pixel.x);
     const y0 = this.indexToMeter(pixel.y);
     const x1 = x0 + this.SIDE_M;

@@ -18,7 +18,7 @@ import { Paintbrush, X, Droplet } from "lucide-solid";
 // External services
 import { createWebSocket } from "../websocket/client";
 import { worldPlaceAPI, WorldPlaceAPI } from "../api/client";
-import type { PixelUpdateData, CanvasData } from "../websocket/types";
+import type { PixelUpdateData, CanvasData, GetTilesResponse } from "../websocket/types";
 import { DaisyToast } from "../lib/toast";
 import { MapStorageService, type MapPosition } from "../utils/mapStorage";
 
@@ -107,8 +107,7 @@ export default function WorldPlaceGL(props: Props) {
   };
 
   // Configuration with better defaults
-  const PIXEL_AREA_M2 = props.pixelAreaM2 ?? 40_000;
-  const RENDER_DEBOUNCE_MS = 16; // ~60fps
+  const PIXEL_AREA_M2 = props.pixelAreaM2 ?? 10_000;
   const PAINT_DISTANCE_THRESHOLD = 0.0001;
 
   // Core instances
@@ -138,12 +137,7 @@ export default function WorldPlaceGL(props: Props) {
   let lastFpsUpdate = performance.now();
 
   // Viewport subscription
-  let currentSubscription: {
-    xMin: number;
-    xMax: number;
-    yMin: number;
-    yMax: number;
-  } | null = null;
+  let currentSubscription: string[] | null = null;
 
   // Initialize core systems
   function initializeCoreComponents() {
@@ -282,92 +276,52 @@ export default function WorldPlaceGL(props: Props) {
 
     scheduleRender(); // Ensure visual update
   };
-  const handleCanvasData = (data: CanvasData) => {
-    // Performance optimization: batch operations
-    
-    // 1) Fast clear: only clear pixels in bounds
-    const bounds = {
-      minIx: data.x_min,
-      maxIx: data.x_max,
-      minIy: data.y_min,
-      maxIy: data.y_max,
-    };
-  
-    const existing = pixelManager.getPixelsInBounds(bounds);
-    for (const p of existing) {
-      pixelManager.deletePixel(p.x, p.y);
+  const onTiles = (data: GetTilesResponse) => {
+    // this is list of tile ids
+    if (currentSubscription) {
+      wsClient.ws.unsubscribeFromArea(
+        currentSubscription
+      );
     }
-  
-    // 2) Batch add new pixels with optimized color conversion
-    for (const pixel of data.pixels) {
-      const colorHex = WorldPlaceAPI.rgbToHex(pixel.color);
-      pixelManager.setPixel(pixel.x, pixel.y, colorHex, true);
-      // remove from pending if it exists
-      pending.delete(packCoords(pixel.x, pixel.y));
-      pendingDeletes.delete(packCoords(pixel.x, pixel.y));
-    }
-    // recover pending pixels
-    pending.values().forEach((p) => {
-      pixelManager.setPixel(p.x, p.y, p.color, false);
-    });
 
-    setTotalPendingCount(pending.size + pendingDeletes.size);
-  
-    
-  
-    
-    scheduleRender();
+    // Subscribe to new area
+    wsClient.subscribeToArea(
+      data
+    );
+    currentSubscription = data;
   };
   
 
   // Viewport subscription management
   const subscribeToViewport = () => {
     if (!wsClient.isConnected() || !mapRenderer) return;
-
-    const bounds = mapRenderer.getVisibleBounds();
-    if (!bounds) return;
-
     // Unsubscribe from previous area
-    if (currentSubscription) {
-      wsClient.ws.unsubscribeFromArea(
-        currentSubscription.xMin,
-        currentSubscription.xMax,
-        currentSubscription.yMin,
-        currentSubscription.yMax
-      );
-    }
-
-    // Subscribe to new area
-    wsClient.subscribeToArea(
-      bounds.minIx,
-      bounds.maxIx,
-      bounds.minIy,
-      bounds.maxIy
-    );
-    wsClient.requestCanvasData(
-      bounds.minIx,
-      bounds.maxIx,
-      bounds.minIy,
-      bounds.maxIy
-    );
-
-    currentSubscription = {
-      xMin: bounds.minIx,
-      xMax: bounds.maxIx,
-      yMin: bounds.minIy,
-      yMax: bounds.maxIy,
+   
+    const bounds = mapRenderer.getVisibleBounds();
+    const tileBounds = {
+      minIx: Math.floor(bounds.minIx / mapRenderer.TILE_SIZE),
+      maxIx: Math.floor(bounds.maxIx / mapRenderer.TILE_SIZE),
+      minIy: Math.floor(bounds.minIy / mapRenderer.TILE_SIZE),
+      maxIy: Math.floor(bounds.maxIy / mapRenderer.TILE_SIZE),
     };
-
-    console.log(
-      `Subscribed to area: (${bounds.minIx}, ${bounds.minIy}) to (${bounds.maxIx}, ${bounds.maxIy})`
+    const totalTileCount = (tileBounds.maxIx - tileBounds.minIx + 1) * (tileBounds.maxIy - tileBounds.minIy + 1);
+    if (totalTileCount > 100) {
+      return;
+    }
+      wsClient.requestTiles(
+      tileBounds.minIx,
+      tileBounds.maxIx,
+      tileBounds.minIy,
+      tileBounds.maxIy
     );
+   
   };
 
   // Optimized stats update helper with reduced object allocation
 
   // Setup WebSocket handlers
   wsClient.ws.onPixelUpdate = handlePixelUpdate;
-  wsClient.ws.onCanvasData = handleCanvasData;
+  wsClient.ws.onTiles = onTiles;
   wsClient.ws.onError = (error) => {
     DaisyToast.error("WebSocket error", error.message, {
       duration: 3000,

@@ -224,7 +224,7 @@ func (h *Hub) broadcastPixelUpdate(update PixelUpdateData) {
 
 	// Chỉ gửi đến clients đang subscribe vùng chứa pixel này
 	for client := range h.clients {
-		if h.isClientInterestedInPixel(client, update.X, update.Y) {
+		if h.isClientInterestedInPixel(client, update.TileID) {
 			select {
 			case client.Send <- message:
 			default:
@@ -238,17 +238,15 @@ func (h *Hub) broadcastPixelUpdate(update PixelUpdateData) {
 }
 
 // isClientInterestedInPixel kiểm tra client có quan tâm pixel này không
-func (h *Hub) isClientInterestedInPixel(client *Client, x, y int32) bool {
+func (h *Hub) isClientInterestedInPixel(client *Client, tileId string) bool {
 	// Nếu client không subscribe area nào, mặc định quan tâm tất cả
-	if len(client.SubscribedAreas) == 0 {
+	if len(client.SubscribedTiles) == 0 {
 		return true
 	}
 
 	// Kiểm tra pixel có trong area nào client subscribe không
-	for _, area := range client.SubscribedAreas {
-		if x >= area.XMin && x <= area.XMax && y >= area.YMin && y <= area.YMax {
-			return true
-		}
+	if _, ok := client.SubscribedTiles[tileId]; ok {
+		return true
 	}
 
 	return false
@@ -343,7 +341,7 @@ func (h *Hub) NewClient(conn *websocket.Conn) *Client {
 		Conn:            conn,
 		Send:            make(chan Message, 256),
 		Hub:             h,
-		SubscribedAreas: make([]SubscribeAreaData, 0),
+		SubscribedTiles: make(map[string]bool),
 		LastActivity:    time.Now(),
 		Context:         ctx,
 		Cancel:          cancel,

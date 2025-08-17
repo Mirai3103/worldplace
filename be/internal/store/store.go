@@ -2,10 +2,9 @@ package store
 
 import (
 	"context"
-	"time"
 	"wplacebe/internal/database"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -18,26 +17,7 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{q: database.New(pool), db: pool}
 }
 
-func (s *Store) CreateUser(ctx context.Context, name string) (database.User, error) {
-	return s.q.CreateUser(ctx, &name)
-}
-func (s *Store) GetUser(ctx context.Context, id string) (database.User, error) {
-	var uuid pgtype.UUID
-	err := uuid.Scan(id)
-	if err != nil {
-		return database.User{}, err
-	}
-	return s.q.GetUser(ctx, uuid)
-}
-
-func (s *Store) ListUsers(ctx context.Context, limit, offset int32) ([]database.User, error) {
-	return s.q.ListUsers(ctx, database.ListUsersParams{
-		Limit:  limit,
-		Offset: offset,
-	})
-}
-
-func (s *Store) GetPixelsInWindow(ctx context.Context, ixMin, ixMax, iyMin, iyMax int32) ([]database.PixelsCurrent, error) {
+func (s *Store) GetPixelsInWindow(ctx context.Context, ixMin, ixMax, iyMin, iyMax int16) ([]database.PixelsCurrent, error) {
 	return s.q.GetPixelsInWindow(ctx, database.GetPixelsInWindowParams{
 		IxMin: ixMin,
 		IxMax: ixMax,
@@ -46,7 +26,16 @@ func (s *Store) GetPixelsInWindow(ctx context.Context, ixMin, ixMax, iyMin, iyMa
 	})
 }
 
-func (s *Store) PutPixelIntoIndex(ctx context.Context, ix, iy, colorRgb int32) error {
+func (s *Store) GetTilesInWindow(ctx context.Context, ixMin, ixMax, iyMin, iyMax int16) ([]database.Tile, error) {
+	return s.q.GetTilesInWindow(ctx, database.GetTilesInWindowParams{
+		IxMin: ixMin,
+		IxMax: ixMax,
+		IyMin: iyMin,
+		IyMax: iyMax,
+	})
+}
+
+func (s *Store) PutPixelIntoIndex(ctx context.Context, tileID uuid.UUID, ix, iy int16, color256 []byte) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -54,22 +43,15 @@ func (s *Store) PutPixelIntoIndex(ctx context.Context, ix, iy, colorRgb int32) e
 	defer tx.Rollback(ctx)
 	qtx := s.q.WithTx(tx)
 
-	err = qtx.RecordPixelByIndex(ctx, database.RecordPixelByIndexParams{
-		Time:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
-		Ix:       ix,
-		Iy:       iy,
-		ColorRgb: colorRgb,
-		UserID:   pgtype.UUID{Valid: false},
-	})
 	if err != nil {
 		return err
 	}
 
-	err = qtx.PutPixelIntoIndex(ctx, database.PutPixelIntoIndexParams{
-		Ix:        ix,
-		Iy:        iy,
-		ColorRgb:  colorRgb,
-		UpdatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	err = qtx.UpsetPixelIntoIndex(ctx, database.UpsetPixelIntoIndexParams{
+		TileID: tileID,
+		Ix:     ix,
+		Iy:     iy,
+		Color:  color256,
 	})
 	if err != nil {
 		return err
@@ -78,18 +60,18 @@ func (s *Store) PutPixelIntoIndex(ctx context.Context, ix, iy, colorRgb int32) e
 	return tx.Commit(ctx)
 }
 
-func (s *Store) BulkPlacePixels(ctx context.Context, pixels []database.PutPixelIntoIndexParams) error {
+func (s *Store) BulkPlacePixels(ctx context.Context, pixels []database.UpsetPixelIntoIndexParams) error {
 	if len(pixels) == 0 {
 		return nil
 	}
-	ix := make([]int32, len(pixels))
-	iy := make([]int32, len(pixels))
-	rgb := make([]int32, len(pixels))
-	u := make([]pgtype.UUID, len(pixels))
+	tile_id := make([]uuid.UUID, len(pixels))
+	ix := make([]int16, len(pixels))
+	iy := make([]int16, len(pixels))
+	color256 := make([][]byte, len(pixels))
 
 	for i, p := range pixels {
-		ix[i], iy[i], rgb[i] = p.Ix, p.Iy, p.ColorRgb
-		u[i] = pgtype.UUID{Valid: false}
+		ix[i], iy[i], color256[i] = p.Ix, p.Iy, p.Color
+		tile_id[i] = p.TileID
 	}
 
 	tx, err := s.db.Begin(ctx)
@@ -101,16 +83,31 @@ func (s *Store) BulkPlacePixels(ctx context.Context, pixels []database.PutPixelI
 	qtx := s.q.WithTx(tx)
 
 	if err := qtx.BulkUpsertPixelsCurrent(ctx, database.BulkUpsertPixelsCurrentParams{
-		Ix: ix, Iy: iy, Rgb: rgb, U: u,
-	}); err != nil {
-		return err
-	}
-
-	if err := qtx.BulkInsertPixelHistory(ctx, database.BulkInsertPixelHistoryParams{
-		Ix: ix, Iy: iy, Rgb: rgb,
+		Ix: ix, Iy: iy, Color: color256, TileID: tile_id,
 	}); err != nil {
 		return err
 	}
 
 	return tx.Commit(ctx)
+}
+
+func (s *Store) GetTile(ctx context.Context, tileX, tileY int16) (database.Tile, error) {
+	return s.q.GetTile(ctx, database.GetTileParams{
+		TileX: tileX,
+		TileY: tileY,
+	})
+}
+
+func (s *Store) GetTileByID(ctx context.Context, id uuid.UUID) (database.Tile, error) {
+	return s.q.GetTileByID(ctx, id)
+}
+func (s *Store) GetAllPixelsInTile(ctx context.Context, tileID uuid.UUID) ([]database.PixelsCurrent, error) {
+	return s.q.GetPixelsInTile(ctx, tileID)
+}
+
+func (s *Store) GetOrCreateTile(ctx context.Context, tileX, tileY int16) (database.Tile, error) {
+	return s.q.GetOrCreateTile(ctx, database.GetOrCreateTileParams{
+		TileX: tileX,
+		TileY: tileY,
+	})
 }

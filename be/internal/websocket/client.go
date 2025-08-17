@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log"
 	"time"
-	"wplacebe/internal/database"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -101,14 +100,15 @@ func (c *Client) writePump() {
 
 // handleMessage xử lý message từ client
 func (c *Client) handleMessage(msg Message) {
-	c.LastActivity = time.Now()
+	// c.LastActivity = time.Now()
 	switch msg.Type {
-	case MessageTypePlacePixel:
-		c.handlePlacePixel(msg)
-	case MessageTypeBulkPlacePixels:
-		c.handleBulkPlacePixels(msg)
-	case MessageTypeGetCanvas:
-		c.handleGetCanvas(msg)
+	// case MessageTypePlacePixel:
+	// 	c.handlePlacePixel(msg)
+	// case MessageTypeBulkPlacePixels:
+	// 	c.handleBulkPlacePixels(msg)
+	case MessageTypeGetTiles:
+		log.Printf("Client %s get_tiles data: %v", c.ID, string(msg.Data))
+		c.handleGetTiles(msg)
 	case MessageTypeSubscribeArea:
 		c.handleSubscribeArea(msg)
 	case MessageTypeUnsubscribeArea:
@@ -127,201 +127,206 @@ func (c *Client) handleMessage(msg Message) {
 }
 
 // handlePlacePixel xử lý đặt pixel
-func (c *Client) handlePlacePixel(msg Message) {
-	var data PlacePixelData
-	log.Printf("Client %s place_pixel data: %v", c.ID, string(msg.Data))
-	if err := json.Unmarshal(msg.Data, &data); err != nil {
-		log.Printf("Client %s invalid place_pixel data: %v", c.ID, err)
-		c.sendError("INVALID_DATA", "Invalid place_pixel data")
-		return
-	}
+// func (c *Client) handlePlacePixel(msg Message) {
+// 	var data PlacePixelData
+// 	log.Printf("Client %s place_pixel data: %v", c.ID, string(msg.Data))
+// 	if err := json.Unmarshal(msg.Data, &data); err != nil {
+// 		log.Printf("Client %s invalid place_pixel data: %v", c.ID, err)
+// 		c.sendError("INVALID_DATA", "Invalid place_pixel data")
+// 		return
+// 	}
 
-	// Validate pixel data
-	// if !c.validatePixelData(data) {
-	// 	c.sendError("INVALID_PIXEL", "Invalid pixel coordinates or color")
-	// 	return
-	// }
+// 	// Validate pixel data
+// 	// if !c.validatePixelData(data) {
+// 	// 	c.sendError("INVALID_PIXEL", "Invalid pixel coordinates or color")
+// 	// 	return
+// 	// }
 
-	// Rate limiting - simple check (có thể mở rộng thêm)
-	// TODO: Implement proper rate limiting per client
+// 	// Rate limiting - simple check (có thể mở rộng thêm)
+// 	// TODO: Implement proper rate limiting per client
 
-	// Place pixel in database
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+// 	// Place pixel in database
+// 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// 	defer cancel()
 
-	err := c.Hub.store.PutPixelIntoIndex(ctx, data.X, data.Y, data.Color)
-	if err != nil {
-		log.Printf("Client %s place pixel error: %v", c.ID, err)
-		c.sendError("DATABASE_ERROR", "Failed to place pixel")
-		return
-	}
+// 	err := c.Hub.store.PutPixelIntoIndex(ctx, data.X, data.Y, data.Color)
+// 	if err != nil {
+// 		log.Printf("Client %s place pixel error: %v", c.ID, err)
+// 		c.sendError("DATABASE_ERROR", "Failed to place pixel")
+// 		return
+// 	}
 
-	log.Printf("Client %s placed pixel at (%d, %d) with color %d", c.ID, data.X, data.Y, data.Color)
+// 	log.Printf("Client %s placed pixel at (%d, %d) with color %d", c.ID, data.X, data.Y, data.Color)
 
-	// Broadcast pixel update
-	c.Hub.BroadcastPixelUpdate(data.X, data.Y, data.Color)
-}
+// 	// Broadcast pixel update
+// 	c.Hub.BroadcastPixelUpdate(data.X, data.Y, data.Color)
+// }
 
-func (c *Client) handleBulkPlacePixels(msg Message) {
-	var data []PlacePixelData = make([]PlacePixelData, 0)
-	if err := json.Unmarshal(msg.Data, &data); err != nil {
-		log.Printf("Client %s invalid bulk_place_pixels data: %v", c.ID, err)
-		c.sendError("INVALID_DATA", "Invalid bulk_place_pixels data")
-		return
-	}
+// func (c *Client) handleBulkPlacePixels(msg Message) {
+// 	var data []PlacePixelData = make([]PlacePixelData, 0)
+// 	if err := json.Unmarshal(msg.Data, &data); err != nil {
+// 		log.Printf("Client %s invalid bulk_place_pixels data: %v", c.ID, err)
+// 		c.sendError("INVALID_DATA", "Invalid bulk_place_pixels data")
+// 		return
+// 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+// 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// 	defer cancel()
 
-	var params []database.PutPixelIntoIndexParams = make([]database.PutPixelIntoIndexParams, len(data))
-	for i, pixel := range data {
-		params[i] = database.PutPixelIntoIndexParams{
-			Ix:       pixel.X,
-			Iy:       pixel.Y,
-			ColorRgb: pixel.Color,
-		}
-	}
+// 	var params []database.PutPixelIntoIndexParams = make([]database.PutPixelIntoIndexParams, len(data))
+// 	for i, pixel := range data {
+// 		params[i] = database.PutPixelIntoIndexParams{
+// 			Ix:       pixel.X,
+// 			Iy:       pixel.Y,
+// 			ColorRgb: pixel.Color,
+// 		}
+// 	}
 
-	err := c.Hub.store.BulkPlacePixels(ctx, params)
-	if err != nil {
-		log.Printf("Client %s bulk place pixels error: %v", c.ID, err)
-		c.sendError("DATABASE_ERROR", "Failed to bulk place pixels")
-		return
-	}
+// 	err := c.Hub.store.BulkPlacePixels(ctx, params)
+// 	if err != nil {
+// 		log.Printf("Client %s bulk place pixels error: %v", c.ID, err)
+// 		c.sendError("DATABASE_ERROR", "Failed to bulk place pixels")
+// 		return
+// 	}
 
-	log.Printf("Client %s bulk placed %d pixels", c.ID, len(data))
+// 	log.Printf("Client %s bulk placed %d pixels", c.ID, len(data))
 
-	// Broadcast pixel updates
-	for _, pixel := range data {
-		c.Hub.BroadcastPixelUpdate(pixel.X, pixel.Y, pixel.Color)
-	}
+// 	// Broadcast pixel updates
+// 	for _, pixel := range data {
+// 		c.Hub.BroadcastPixelUpdate(pixel.X, pixel.Y, pixel.Color)
+// 	}
 
-	response := Message{
-		Type:      MessageTypeBulkPlacePixels,
-		Timestamp: time.Now().Unix(),
-		ID:        msg.ID,
-	}
+// 	response := Message{
+// 		Type:      MessageTypeBulkPlacePixels,
+// 		Timestamp: time.Now().Unix(),
+// 		ID:        msg.ID,
+// 	}
 
-	select {
-	case c.Send <- response:
-		log.Printf("Client %s sent bulk place pixels response", c.ID)
-	default:
-		log.Printf("Client %s send channel full", c.ID)
-	}
-}
+// 	select {
+// 	case c.Send <- response:
+// 		log.Printf("Client %s sent bulk place pixels response", c.ID)
+// 	default:
+// 		log.Printf("Client %s send channel full", c.ID)
+// 	}
+// }
 
 // handleGetCanvas xử lý lấy canvas data
-func (c *Client) handleGetCanvas(msg Message) {
-	var area SubscribeAreaData
-	if err := json.Unmarshal(msg.Data, &area); err != nil {
-		log.Printf("Client %s invalid get_canvas data: %v", c.ID, err)
-		c.sendError("INVALID_DATA", "Invalid get_canvas data")
-		return
-	}
+// func (c *Client) handleGetCanvas(msg Message) {
+// 	var area SubscribeAreaData
+// 	if err := json.Unmarshal(msg.Data, &area); err != nil {
+// 		log.Printf("Client %s invalid get_canvas data: %v", c.ID, err)
+// 		c.sendError("INVALID_DATA", "Invalid get_canvas data")
+// 		return
+// 	}
 
-	// Validate area
-	// if !c.validateArea(area) {
-	// 	c.sendError("INVALID_AREA", "Invalid canvas area")
-	// 	return
-	// }
+// 	// Validate area
+// 	// if !c.validateArea(area) {
+// 	// 	c.sendError("INVALID_AREA", "Invalid canvas area")
+// 	// 	return
+// 	// }
 
-	// Get pixels from database
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+// 	// Get pixels from database
+// 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// 	defer cancel()
 
-	pixels, err := c.Hub.store.GetPixelsInWindow(ctx, area.XMin, area.XMax, area.YMin, area.YMax)
-	if err != nil {
-		log.Printf("Client %s get canvas error: %v", c.ID, err)
-		c.sendError("DATABASE_ERROR", "Failed to get canvas data")
-		return
-	}
+// 	pixels, err := c.Hub.store.GetPixelsInWindow(ctx, area.XMin, area.XMax, area.YMin, area.YMax)
+// 	if err != nil {
+// 		log.Printf("Client %s get canvas error: %v", c.ID, err)
+// 		c.sendError("DATABASE_ERROR", "Failed to get canvas data")
+// 		return
+// 	}
 
-	// Convert to response format
-	canvasData := CanvasData{
-		XMin:   area.XMin,
-		XMax:   area.XMax,
-		YMin:   area.YMin,
-		YMax:   area.YMax,
-		Pixels: make([]PixelData, len(pixels)),
-	}
+// 	// Convert to response format
+// 	canvasData := CanvasData{
+// 		XMin:   area.XMin,
+// 		XMax:   area.XMax,
+// 		YMin:   area.YMin,
+// 		YMax:   area.YMax,
+// 		Pixels: make([]PixelData, len(pixels)),
+// 	}
 
-	for i, pixel := range pixels {
-		canvasData.Pixels[i] = PixelData{
-			X:     pixel.Ix,
-			Y:     pixel.Iy,
-			Color: pixel.ColorRgb,
-		}
-	}
+// 	for i, pixel := range pixels {
+// 		canvasData.Pixels[i] = PixelData{
+// 			X:     pixel.Ix,
+// 			Y:     pixel.Iy,
+// 			Color: pixel.ColorRgb,
+// 		}
+// 	}
 
-	// Send response
-	data, _ := json.Marshal(canvasData)
-	response := Message{
-		Type:      MessageTypeCanvasData,
-		Data:      data,
-		Timestamp: time.Now().Unix(),
-		ID:        msg.ID,
-	}
+// 	// Send response
+// 	data, _ := json.Marshal(canvasData)
+// 	response := Message{
+// 		Type:      MessageTypeCanvasData,
+// 		Data:      data,
+// 		Timestamp: time.Now().Unix(),
+// 		ID:        msg.ID,
+// 	}
 
-	select {
-	case c.Send <- response:
-		log.Printf("Client %s sent canvas data for area (%d,%d) to (%d,%d)",
-			c.ID, area.XMin, area.YMin, area.XMax, area.YMax)
-	default:
-		log.Printf("Client %s send channel full", c.ID)
-	}
-}
+// 	select {
+// 	case c.Send <- response:
+// 		log.Printf("Client %s sent canvas data for area (%d,%d) to (%d,%d)",
+// 			c.ID, area.XMin, area.YMin, area.XMax, area.YMax)
+// 	default:
+// 		log.Printf("Client %s send channel full", c.ID)
+// 	}
+// }
 
 // handleSubscribeArea xử lý subscribe area
 func (c *Client) handleSubscribeArea(msg Message) {
-	var area SubscribeAreaData
+	var area SubscribeTileData
 	log.Printf("Client %s subscribe_area data: %v", c.ID, string(msg.Data))
 	if err := json.Unmarshal(msg.Data, &area); err != nil {
 		log.Printf("Client %s invalid subscribe_area data: %v", c.ID, err)
 		c.sendError("INVALID_DATA", "Invalid subscribe_area data")
 		return
 	}
-
-	// Validate area
-	// if !c.validateArea(area) {
-	// 	c.sendError("INVALID_AREA", "Invalid subscribe area")
-	// 	return
-	// }
-
-	// Check if already subscribed
-	for _, existing := range c.SubscribedAreas {
-		if existing.XMin == area.XMin && existing.XMax == area.XMax &&
-			existing.YMin == area.YMin && existing.YMax == area.YMax {
-			return // Already subscribed
-		}
+	for _, tile := range area {
+		c.SubscribedTiles[tile] = true
 	}
+	log.Printf("Client %s subscribed to %d tiles", c.ID, len(area))
 
-	// Add to subscribed areas
-	c.SubscribedAreas = append(c.SubscribedAreas, area)
-
-	log.Printf("Client %s subscribed to area (%d,%d) to (%d,%d)",
-		c.ID, area.XMin, area.YMin, area.XMax, area.YMax)
+	// Check if already subscribed on^2 loop, if any tile is already subscribed ignore,else add to subscribed tiles
 }
 
 // handleUnsubscribeArea xử lý unsubscribe area
 func (c *Client) handleUnsubscribeArea(msg Message) {
-	var area SubscribeAreaData
+	var area SubscribeTileData
 	if err := json.Unmarshal(msg.Data, &area); err != nil {
 		log.Printf("Client %s invalid unsubscribe_area data: %v", c.ID, err)
 		c.sendError("INVALID_DATA", "Invalid unsubscribe_area data")
 		return
 	}
-
-	// Remove from subscribed areas
-	for i, existing := range c.SubscribedAreas {
-		if existing.XMin == area.XMin && existing.XMax == area.XMax &&
-			existing.YMin == area.YMin && existing.YMax == area.YMax {
-			// Remove this area
-			c.SubscribedAreas = append(c.SubscribedAreas[:i], c.SubscribedAreas[i+1:]...)
-			log.Printf("Client %s unsubscribed from area (%d,%d) to (%d,%d)",
-				c.ID, area.XMin, area.YMin, area.XMax, area.YMax)
-			return
-		}
+	for _, tile := range area {
+		delete(c.SubscribedTiles, tile)
 	}
+	log.Printf("Client %s unsubscribed from %d tiles", c.ID, len(area))
+}
+
+func (c *Client) handleGetTiles(msg Message) {
+	var data GetTilesData
+	if err := json.Unmarshal(msg.Data, &data); err != nil {
+		log.Printf("Client %s invalid get_tiles data: %v", c.ID, err)
+		c.sendError("INVALID_DATA", "Invalid get_tiles data")
+		return
+	}
+	a, err := c.Hub.store.GetTilesInWindow(context.Background(), data.IXMin, data.IXMax, data.IYMin, data.IYMax)
+	if err != nil {
+		log.Printf("Client %s get tiles error: %v", c.ID, err)
+		c.sendError("DATABASE_ERROR", "Failed to get tiles")
+		return
+	}
+	tileIds := make([]string, len(a))
+	for i, tile := range a {
+		tileIds[i] = tile.ID.String()
+	}
+	rawData, _ := json.Marshal(tileIds)
+	response := Message{
+		Type:      MessageTypeGetTilesResponse,
+		Data:      rawData,
+		Timestamp: time.Now().Unix(),
+		ID:        msg.ID,
+	}
+	c.Send <- response
 }
 
 // sendError gửi error message đến client
@@ -348,42 +353,11 @@ func (c *Client) sendError(code, message string) {
 
 // validatePixelData kiểm tra tính hợp lệ của pixel data
 func (c *Client) validatePixelData(data PlacePixelData) bool {
-	// Giới hạn canvas size (có thể config)
-	const maxCanvasSize = 10000
-
-	if data.X < -maxCanvasSize || data.X > maxCanvasSize {
+	const TILE_SIZE = 1024
+	if data.X < 0 || data.X >= TILE_SIZE || data.Y < 0 || data.Y >= TILE_SIZE {
 		return false
 	}
-	if data.Y < -maxCanvasSize || data.Y > maxCanvasSize {
-		return false
-	}
-
-	// Validate color (RGB 24-bit)
-	if data.Color < 0 || data.Color > 0xFFFFFF {
-		return false
-	}
-
-	return true
-}
-
-// validateArea kiểm tra tính hợp lệ của area
-func (c *Client) validateArea(area SubscribeAreaData) bool {
-	const maxCanvasSize = 10000
-	const maxAreaSize = 1000
-
-	// Check bounds
-	if area.XMin < -maxCanvasSize || area.XMax > maxCanvasSize ||
-		area.YMin < -maxCanvasSize || area.YMax > maxCanvasSize {
-		return false
-	}
-
-	// Check area size
-	if area.XMax-area.XMin > maxAreaSize || area.YMax-area.YMin > maxAreaSize {
-		return false
-	}
-
-	// Check min <= max
-	if area.XMin > area.XMax || area.YMin > area.YMax {
+	if len(data.Color256) != 1 {
 		return false
 	}
 

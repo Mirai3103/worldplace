@@ -82,7 +82,6 @@ class LRUPixelCache {
   }
 
   clear(): void {
-    console.log("clear cache", this.cache.size);
     this.cache.clear();
   }
 

@@ -7,7 +7,6 @@ export default function App() {
   };
 
   const handleErasePixel = (ix: number, iy: number) => {
-    console.log(`App: Pixel erased at (${ix}, ${iy})`);
     // Additional logic for pixel erasure can be added here
   };
 

@@ -8,80 +8,84 @@ package database
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
-
-const bulkInsertPixelHistory = `-- name: BulkInsertPixelHistory :exec
-WITH src AS (
-  SELECT 
-    NOW()                AS time,
-    unnest($1::int4[])  AS ix,
-    unnest($2::int4[])  AS iy,
-    unnest($3::int4[]) AS color_rgb
-)
-INSERT INTO pixel_history (time, ix, iy, color_rgb, user_id)
-SELECT time, ix, iy, color_rgb, NULL::uuid
-FROM src
-`
-
-type BulkInsertPixelHistoryParams struct {
-	Ix  []int32 `json:"ix"`
-	Iy  []int32 `json:"iy"`
-	Rgb []int32 `json:"rgb"`
-}
-
-func (q *Queries) BulkInsertPixelHistory(ctx context.Context, arg BulkInsertPixelHistoryParams) error {
-	_, err := q.db.Exec(ctx, bulkInsertPixelHistory, arg.Ix, arg.Iy, arg.Rgb)
-	return err
-}
 
 const bulkUpsertPixelsCurrent = `-- name: BulkUpsertPixelsCurrent :exec
+
 WITH src AS (
   SELECT 
-    unnest($1::int4[])  AS ix,
-    unnest($2::int4[])  AS iy,
-    unnest($3::int4[]) AS color_rgb,
-    NOW()                AS updated_at,
-    NULLIF(unnest($4::uuid[]), '00000000-0000-0000-0000-000000000000') AS updated_by
+    unnest($1::uuid[])  AS tile_id,
+    unnest($2::smallint[])  AS ix,
+    unnest($3::smallint[])  AS iy,
+    unnest($4::bytea[]) AS color
 )
-INSERT INTO pixels_current (ix, iy, color_rgb, updated_at, updated_by)
-SELECT ix, iy, color_rgb, updated_at, updated_by FROM src
-ON CONFLICT (ix, iy) DO UPDATE
-SET color_rgb = EXCLUDED.color_rgb,
-    updated_at = EXCLUDED.updated_at,
-    updated_by = EXCLUDED.updated_by
+INSERT INTO pixels_current (tile_id, ix, iy, color)
+SELECT tile_id, ix, iy, color FROM src
+ON CONFLICT (tile_id, ix, iy) DO UPDATE SET color = EXCLUDED.color
 `
 
 type BulkUpsertPixelsCurrentParams struct {
-	Ix  []int32       `json:"ix"`
-	Iy  []int32       `json:"iy"`
-	Rgb []int32       `json:"rgb"`
-	U   []pgtype.UUID `json:"u"`
+	TileID []uuid.UUID `json:"tile_id"`
+	Ix     []int16     `json:"ix"`
+	Iy     []int16     `json:"iy"`
+	Color  [][]byte    `json:"color"`
 }
 
 func (q *Queries) BulkUpsertPixelsCurrent(ctx context.Context, arg BulkUpsertPixelsCurrentParams) error {
 	_, err := q.db.Exec(ctx, bulkUpsertPixelsCurrent,
+		arg.TileID,
 		arg.Ix,
 		arg.Iy,
-		arg.Rgb,
-		arg.U,
+		arg.Color,
 	)
 	return err
 }
 
+const getPixelsInTile = `-- name: GetPixelsInTile :many
+SELECT tile_id, ix, iy, color FROM pixels_current WHERE tile_id = $1
+`
+
+func (q *Queries) GetPixelsInTile(ctx context.Context, tileID uuid.UUID) ([]PixelsCurrent, error) {
+	rows, err := q.db.Query(ctx, getPixelsInTile, tileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PixelsCurrent
+	for rows.Next() {
+		var i PixelsCurrent
+		if err := rows.Scan(
+			&i.TileID,
+			&i.Ix,
+			&i.Iy,
+			&i.Color,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getPixelsInWindow = `-- name: GetPixelsInWindow :many
-SELECT ix, iy, color_rgb, updated_at, updated_by FROM pixels_current WHERE ix >= $1 AND ix <= $2 AND iy >= $3 AND iy <= $4
+SELECT tile_id, ix, iy, color FROM pixels_current WHERE tile_id = $1 AND ix >= $2 AND ix <= $3 AND iy >= $4 AND iy <= $5
 `
 
 type GetPixelsInWindowParams struct {
-	IxMin int32 `json:"ix_min"`
-	IxMax int32 `json:"ix_max"`
-	IyMin int32 `json:"iy_min"`
-	IyMax int32 `json:"iy_max"`
+	TileID uuid.UUID `json:"tile_id"`
+	IxMin  int16     `json:"ix_min"`
+	IxMax  int16     `json:"ix_max"`
+	IyMin  int16     `json:"iy_min"`
+	IyMax  int16     `json:"iy_max"`
 }
 
 func (q *Queries) GetPixelsInWindow(ctx context.Context, arg GetPixelsInWindowParams) ([]PixelsCurrent, error) {
 	rows, err := q.db.Query(ctx, getPixelsInWindow,
+		arg.TileID,
 		arg.IxMin,
 		arg.IxMax,
 		arg.IyMin,
@@ -95,11 +99,10 @@ func (q *Queries) GetPixelsInWindow(ctx context.Context, arg GetPixelsInWindowPa
 	for rows.Next() {
 		var i PixelsCurrent
 		if err := rows.Scan(
+			&i.TileID,
 			&i.Ix,
 			&i.Iy,
-			&i.ColorRgb,
-			&i.UpdatedAt,
-			&i.UpdatedBy,
+			&i.Color,
 		); err != nil {
 			return nil, err
 		}
@@ -111,54 +114,26 @@ func (q *Queries) GetPixelsInWindow(ctx context.Context, arg GetPixelsInWindowPa
 	return items, nil
 }
 
-const putPixelIntoIndex = `-- name: PutPixelIntoIndex :exec
-INSERT INTO pixels_current (ix, iy, color_rgb, updated_at, updated_by)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (ix, iy)
-DO UPDATE SET color_rgb = EXCLUDED.color_rgb,
-              updated_at = EXCLUDED.updated_at,
-              updated_by = EXCLUDED.updated_by
+const upsetPixelIntoIndex = `-- name: UpsetPixelIntoIndex :exec
+INSERT INTO pixels_current (tile_id, ix, iy, color)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (tile_id, ix, iy)
+DO UPDATE SET color = EXCLUDED.color
 `
 
-type PutPixelIntoIndexParams struct {
-	Ix        int32              `json:"ix"`
-	Iy        int32              `json:"iy"`
-	ColorRgb  int32              `json:"color_rgb"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
-	UpdatedBy pgtype.UUID        `json:"updated_by"`
+type UpsetPixelIntoIndexParams struct {
+	TileID uuid.UUID `json:"tile_id"`
+	Ix     int16     `json:"ix"`
+	Iy     int16     `json:"iy"`
+	Color  []byte    `json:"color"`
 }
 
-func (q *Queries) PutPixelIntoIndex(ctx context.Context, arg PutPixelIntoIndexParams) error {
-	_, err := q.db.Exec(ctx, putPixelIntoIndex,
+func (q *Queries) UpsetPixelIntoIndex(ctx context.Context, arg UpsetPixelIntoIndexParams) error {
+	_, err := q.db.Exec(ctx, upsetPixelIntoIndex,
+		arg.TileID,
 		arg.Ix,
 		arg.Iy,
-		arg.ColorRgb,
-		arg.UpdatedAt,
-		arg.UpdatedBy,
-	)
-	return err
-}
-
-const recordPixelByIndex = `-- name: RecordPixelByIndex :exec
-INSERT INTO pixel_history(time, ix, iy, color_rgb, user_id)
-VALUES ($1, $2, $3, $4, $5)
-`
-
-type RecordPixelByIndexParams struct {
-	Time     pgtype.Timestamptz `json:"time"`
-	Ix       int32              `json:"ix"`
-	Iy       int32              `json:"iy"`
-	ColorRgb int32              `json:"color_rgb"`
-	UserID   pgtype.UUID        `json:"user_id"`
-}
-
-func (q *Queries) RecordPixelByIndex(ctx context.Context, arg RecordPixelByIndexParams) error {
-	_, err := q.db.Exec(ctx, recordPixelByIndex,
-		arg.Time,
-		arg.Ix,
-		arg.Iy,
-		arg.ColorRgb,
-		arg.UserID,
+		arg.Color,
 	)
 	return err
 }

@@ -103,3 +103,7 @@ test-ws: build build-demo
 	@echo "4. WebSocket test completed!"
 
 .PHONY: all build run test clean watch docker-run docker-down itest build-demo demo-ws demo-ws-stress stats health place-pixel get-pixels test-ws
+
+gen-docs:
+	@echo "Generating docs..."
+	@swag init -g cmd/api/main.go --parseDependency --parseInternal

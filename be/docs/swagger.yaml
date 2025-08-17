@@ -1,0 +1,199 @@
+basePath: /
+definitions:
+  database.Tile:
+    properties:
+      id:
+        type: string
+      tile_x:
+        type: integer
+      tile_y:
+        type: integer
+      updated_at:
+        $ref: '#/definitions/pgtype.Timestamptz'
+    type: object
+  image.Paletted:
+    properties:
+      palette:
+        description: Palette is the image's palette.
+        items: {}
+        type: array
+      pix:
+        description: |-
+          Pix holds the image's pixels, as palette indices. The pixel at
+          (x, y) starts at Pix[(y-Rect.Min.Y)*Stride + (x-Rect.Min.X)*1].
+        items:
+          format: int32
+          type: integer
+        type: array
+      rect:
+        allOf:
+        - $ref: '#/definitions/image.Rectangle'
+        description: Rect is the image's bounds.
+      stride:
+        description: Stride is the Pix stride (in bytes) between vertically adjacent
+          pixels.
+        type: integer
+    type: object
+  image.Point:
+    properties:
+      x:
+        type: integer
+      "y":
+        type: integer
+    type: object
+  image.Rectangle:
+    properties:
+      max:
+        $ref: '#/definitions/image.Point'
+      min:
+        $ref: '#/definitions/image.Point'
+    type: object
+  pgtype.InfinityModifier:
+    enum:
+    - 1
+    - 0
+    - -1
+    format: int32
+    type: integer
+    x-enum-varnames:
+    - Infinity
+    - Finite
+    - NegativeInfinity
+  pgtype.Timestamptz:
+    properties:
+      infinityModifier:
+        $ref: '#/definitions/pgtype.InfinityModifier'
+      time:
+        type: string
+      valid:
+        type: boolean
+    type: object
+  server.BulkPlacePixelsRequest:
+    properties:
+      pixels:
+        items:
+          $ref: '#/definitions/server.Pixel'
+        type: array
+    type: object
+  server.Pixel:
+    properties:
+      color_256:
+        type: integer
+      ix:
+        type: integer
+      iy:
+        type: integer
+      tile_id:
+        type: string
+    type: object
+host: localhost:8080
+info:
+  contact: {}
+  description: This is a server for WPlace.
+  title: Swagger Example API
+  version: "1.0"
+paths:
+  /api/pixels/bulk:
+    post:
+      consumes:
+      - application/json
+      description: Bulk place pixels
+      parameters:
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/server.BulkPlacePixelsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Bulk place pixels
+      tags:
+      - pixels
+  /api/tiles/{ix}/{iy}:
+    get:
+      description: Get a tile by its index
+      parameters:
+      - description: X index
+        in: path
+        name: ix
+        required: true
+        type: integer
+      - description: Y index
+        in: path
+        name: iy
+        required: true
+        type: integer
+      produces:
+      - image/png
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/database.Tile'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get a tile by index
+      tags:
+      - tiles
+  /api/tiles/{tile_id}:
+    get:
+      description: Get a tile image by its ID
+      parameters:
+      - description: Tile ID
+        in: path
+        name: tile_id
+        required: true
+        type: string
+      produces:
+      - image/png
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/image.Paletted'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get a tile
+      tags:
+      - tiles
+swagger: "2.0"

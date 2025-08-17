@@ -14,18 +14,19 @@ type MessageType string
 const (
 	// Client -> Server messages
 	MessageTypePlacePixel      MessageType = "place_pixel"
-	MessageTypeGetCanvas       MessageType = "get_canvas"
 	MessageTypeSubscribeArea   MessageType = "subscribe_area"
 	MessageTypeUnsubscribeArea MessageType = "unsubscribe_area"
 	MessageTypePing            MessageType = "ping"
 	MessageTypeBulkPlacePixels MessageType = "bulk_place_pixels"
+	MessageTypeGetTiles        MessageType = "get_tiles"
 
 	// Server -> Client messages
-	MessageTypePixelUpdate    MessageType = "pixel_update"
-	MessageTypeCanvasData     MessageType = "canvas_data"
-	MessageTypeError          MessageType = "error"
-	MessageTypePong           MessageType = "pong"
-	MessageTypeConnectionInfo MessageType = "connection_info"
+	MessageTypePixelUpdate MessageType = "pixel_update"
+
+	MessageTypeError            MessageType = "error"
+	MessageTypePong             MessageType = "pong"
+	MessageTypeConnectionInfo   MessageType = "connection_info"
+	MessageTypeGetTilesResponse MessageType = "get_tiles_response"
 )
 
 // Message là cấu trúc chung cho tất cả messages
@@ -38,26 +39,22 @@ type Message struct {
 
 // PlacePixelData - data cho việc đặt pixel
 type PlacePixelData struct {
-	X     int32 `json:"x"`
-	Y     int32 `json:"y"`
-	Color int32 `json:"color"`
+	X        int32  `json:"x"`
+	Y        int32  `json:"y"`
+	Color256 []byte `json:"color"`
 }
 
 // PixelUpdateData - data cho việc cập nhật pixel
 type PixelUpdateData struct {
-	X     int32 `json:"x"`
-	Y     int32 `json:"y"`
-	Color int32 `json:"color"`
-	Time  int64 `json:"time"`
+	TileID string `json:"tile_id"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Color  int32  `json:"color"`
+	Time   int64  `json:"time"`
 }
 
 // SubscribeAreaData - data cho việc subscribe một vùng
-type SubscribeAreaData struct {
-	XMin int32 `json:"x_min"`
-	XMax int32 `json:"x_max"`
-	YMin int32 `json:"y_min"`
-	YMax int32 `json:"y_max"`
-}
+type SubscribeTileData = []string
 
 // CanvasData - data canvas
 type CanvasData struct {
@@ -94,21 +91,19 @@ type Client struct {
 	Conn            *websocket.Conn
 	Send            chan Message
 	Hub             *Hub
-	SubscribedAreas []SubscribeAreaData
+	SubscribedTiles map[string]bool
 	LastActivity    time.Time
 	Context         context.Context
 	Cancel          context.CancelFunc
 }
 
-// Area đại diện cho một vùng được subscribe
-type Area struct {
-	XMin int32
-	XMax int32
-	YMin int32
-	YMax int32
+type GetTilesData struct {
+	IXMin int16 `json:"ix_min"`
+	IXMax int16 `json:"ix_max"`
+	IYMin int16 `json:"iy_min"`
+	IYMax int16 `json:"iy_max"`
 }
 
-// IsInArea kiểm tra xem một pixel có trong area không
-func (a Area) IsInArea(x, y int32) bool {
-	return x >= a.XMin && x <= a.XMax && y >= a.YMin && y <= a.YMax
+type GetTilesResponse struct {
+	TileIDs []string `json:"tile_ids"`
 }

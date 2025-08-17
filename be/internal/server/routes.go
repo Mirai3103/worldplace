@@ -1,10 +1,17 @@
 package server
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
+	"wplacebe/internal/database"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 )
@@ -14,9 +21,10 @@ func (s *Server) RegisterRoutes() http.Handler {
 
 	s.e.GET("/health", s.healthHandler)
 	s.e.GET("/ws", s.websocketHandler)
-	s.e.GET("/api/pixels", s.getPixelsInWindowHandler)
-	s.e.POST("/api/pixels", s.putPixelIntoIndexHandler)
 	s.e.GET("/api/stats", s.getStatsHandler)
+	s.e.GET("/api/tiles/:tile_id", s.getTileHandler)
+	s.e.POST("/api/pixels/bulk", s.bulkPlacePixelsHandler)
+	s.e.GET("/api/tiles/:ix/:iy", s.getTileByIndexHandler)
 	return s.e.Server.Handler
 }
 
@@ -32,43 +40,124 @@ func (s *Server) websocketHandler(c echo.Context) error {
 	return s.wsManager.HandleWebSocket(c)
 }
 
-func (s *Server) getPixelsInWindowHandler(c echo.Context) error {
-	ixMin := c.QueryParam("ix_min")
-	ixMax := c.QueryParam("ix_max")
-	iyMin := c.QueryParam("iy_min")
-	iyMax := c.QueryParam("iy_max")
+const (
+	W = 1024
+	H = 1024
+)
 
-	ixMinInt, err := strconv.Atoi(ixMin)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid ix_min"})
+func makeGrayPalette256() color.Palette {
+	p := make(color.Palette, 256)
+	for i := 0; i < 256; i++ {
+		p[i] = color.RGBA{uint8(i), uint8(i), uint8(i), 0xFF}
 	}
-	ixMaxInt, err := strconv.Atoi(ixMax)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid ix_max"})
+	return p
+}
+func renderPaletted256(pxs []database.PixelsCurrent) *image.Paletted {
+	img := image.NewPaletted(image.Rect(0, 0, W, H), makeGrayPalette256())
+	for _, p := range pxs {
+		x, y := int(p.Ix), int(p.Iy)
+		if x < 0 || x >= W || y < 0 || y >= H || len(p.Color) == 0 {
+			continue
+		}
+		img.SetColorIndex(x, y, p.Color[0]) // lấy 1 byte làm chỉ số màu
 	}
-	iyMinInt, err := strconv.Atoi(iyMin)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid iy_min"})
-	}
-	iyMaxInt, err := strconv.Atoi(iyMax)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid iy_max"})
-	}
-
-	pixels, err := s.store.GetPixelsInWindow(c.Request().Context(), int32(ixMinInt), int32(ixMaxInt), int32(iyMinInt), int32(iyMaxInt))
-	if err != nil {
-		log.Println("Failed to get pixels in window:", err)
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to get pixels in window"})
-	}
-
-	return c.JSON(http.StatusOK, pixels)
+	return img
 }
 
-func (s *Server) putPixelIntoIndexHandler(c echo.Context) error {
-	ix := c.QueryParam("ix")
-	iy := c.QueryParam("iy")
-	colorRgb := c.QueryParam("color_rgb")
+// @Summary Get a tile
+// @Description Get a tile image by its ID
+// @Tags tiles
+// @Param tile_id path string true "Tile ID"
+// @Produce image/png
+// @Success 200 {object} image.Paletted
+// @Failure 400 {object} map[string]string
+// @Failure 500 {object} map[string]string
+// @Router /api/tiles/{tile_id} [get]
+func (s *Server) getTileHandler(c echo.Context) error {
+	params := c.Param("tile_id")
+	log.Println("params", params)
+	if !strings.HasSuffix(params, ".png") {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid tile_id"})
+	}
+	tileId := params[:len(params)-4]
+	tileIdInt, err := uuid.Parse(tileId)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid tile_id"})
+	}
 
+	pixels, err := s.store.GetAllPixelsInTile(c.Request().Context(), tileIdInt)
+	if err != nil {
+		log.Println("Failed to get tile:", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to get tile"})
+	}
+	// render pixels to png
+	img := renderPaletted256(pixels)
+	buf := bytes.NewBuffer(nil)
+	err = png.Encode(buf, img)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to encode image"})
+	}
+	return c.Blob(http.StatusOK, "image/png", buf.Bytes())
+}
+
+type Pixel struct {
+	IX       int       `json:"ix"`
+	IY       int       `json:"iy"`
+	Color256 int       `json:"color_256"`
+	TileID   uuid.UUID `json:"tile_id"`
+}
+
+type BulkPlacePixelsRequest struct {
+	Pixels []Pixel `json:"pixels"`
+}
+
+// @Summary Bulk place pixels
+// @Description Bulk place pixels
+// @Tags pixels
+// @Accept json
+// @Produce json
+// @Param request body BulkPlacePixelsRequest true "Request body"
+// @Success 200 {object} map[string]string
+// @Failure 400 {object} map[string]string
+// @Failure 500 {object} map[string]string
+// @Router /api/pixels/bulk [post]
+func (s *Server) bulkPlacePixelsHandler(c echo.Context) error {
+	var req BulkPlacePixelsRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid request"})
+	}
+
+	pixels := make([]database.UpsetPixelIntoIndexParams, len(req.Pixels))
+	for i, pixel := range req.Pixels {
+		pixels[i] = database.UpsetPixelIntoIndexParams{
+			TileID: pixel.TileID,
+			Ix:     int16(pixel.IX),
+			Iy:     int16(pixel.IY),
+			Color:  []byte{byte(pixel.Color256)},
+		}
+	}
+
+	err := s.store.BulkPlacePixels(c.Request().Context(), pixels)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to place pixels"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"message": "Pixels placed successfully"})
+}
+
+// @Summary Get a tile by index
+// @Description Get a tile by its index
+// @Tags tiles
+// @Param ix path int true "X index"
+// @Param iy path int true "Y index"
+// @Produce image/png
+// @Success 200 {object} database.Tile
+// @Failure 400 {object} map[string]string
+// @Failure 500 {object} map[string]string
+// @Router /api/tiles/{ix}/{iy} [get]
+func (s *Server) getTileByIndexHandler(c echo.Context) error {
+	ix := c.Param("ix")
+	iy := c.Param("iy")
 	ixInt, err := strconv.Atoi(ix)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid ix"})
@@ -77,20 +166,14 @@ func (s *Server) putPixelIntoIndexHandler(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid iy"})
 	}
-	colorRgbInt, err := strconv.Atoi(colorRgb)
+
+	tile, err := s.store.GetOrCreateTile(c.Request().Context(), int16(ixInt), int16(iyInt))
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid color_rgb"})
+		log.Println("Failed to get tile:", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to get tile"})
 	}
 
-	err = s.store.PutPixelIntoIndex(c.Request().Context(), int32(ixInt), int32(iyInt), int32(colorRgbInt))
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to put pixel into index"})
-	}
-
-	// Broadcast pixel update via WebSocket
-	s.wsManager.BroadcastPixelUpdate(int32(ixInt), int32(iyInt), int32(colorRgbInt))
-
-	return c.JSON(http.StatusOK, map[string]string{"message": "Pixel put into index successfully"})
+	return c.JSON(http.StatusOK, tile)
 }
 
 func (s *Server) getStatsHandler(c echo.Context) error {

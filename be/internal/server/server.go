@@ -13,6 +13,7 @@ import (
 
 	_ "github.com/joho/godotenv/autoload"
 	"github.com/labstack/echo/v4"
+	echoSwagger "github.com/swaggo/echo-swagger"
 )
 
 type Server struct {
@@ -41,6 +42,7 @@ func NewServer() *http.Server {
 	// Declare Server config
 	e := echo.New()
 	NewServer.e = e
+	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
 	// Start WebSocket manager
 	NewServer.wsManager.Start()

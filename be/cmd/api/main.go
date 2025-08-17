@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
+	_ "wplacebe/docs"
 	"wplacebe/internal/server"
 )
 
@@ -37,6 +37,12 @@ func gracefulShutdown(apiServer *http.Server, done chan bool) {
 	done <- true
 }
 
+// @title Swagger Example API
+// @version 1.0
+// @description This is a server for WPlace.
+
+// @host localhost:8080
+// @BasePath /
 func main() {
 
 	server := server.NewServer()

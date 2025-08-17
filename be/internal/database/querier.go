@@ -7,18 +7,19 @@ package database
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
 
 type Querier interface {
-	BulkInsertPixelHistory(ctx context.Context, arg BulkInsertPixelHistoryParams) error
 	BulkUpsertPixelsCurrent(ctx context.Context, arg BulkUpsertPixelsCurrentParams) error
-	CreateUser(ctx context.Context, name *string) (User, error)
+	CreateTile(ctx context.Context, arg CreateTileParams) (uuid.UUID, error)
+	GetOrCreateTile(ctx context.Context, arg GetOrCreateTileParams) (Tile, error)
+	GetPixelsInTile(ctx context.Context, tileID uuid.UUID) ([]PixelsCurrent, error)
 	GetPixelsInWindow(ctx context.Context, arg GetPixelsInWindowParams) ([]PixelsCurrent, error)
-	GetUser(ctx context.Context, id pgtype.UUID) (User, error)
-	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
-	PutPixelIntoIndex(ctx context.Context, arg PutPixelIntoIndexParams) error
-	RecordPixelByIndex(ctx context.Context, arg RecordPixelByIndexParams) error
+	GetTile(ctx context.Context, arg GetTileParams) (Tile, error)
+	GetTileByID(ctx context.Context, id uuid.UUID) (Tile, error)
+	GetTilesInWindow(ctx context.Context, arg GetTilesInWindowParams) ([]Tile, error)
+	UpsetPixelIntoIndex(ctx context.Context, arg UpsetPixelIntoIndexParams) error
 }
 
 var _ Querier = (*Queries)(nil)

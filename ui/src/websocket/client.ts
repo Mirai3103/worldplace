@@ -7,11 +7,13 @@ import type {
   ErrorData, 
   ConnectionInfoData,
   WebSocketConfig,
-  SubscribeAreaData,
-  PlacePixelData
+  PlacePixelData,
+  SubscribeTileData,
+  GetTilesData,
+  GetTilesResponse
 } from "./types";
 import { ConnectionState } from "./types";
-
+const TILE_SIZE = 1024;
 export class WorldPlaceWebSocket {
   private ws: WebSocket | null = null;
   private config: WebSocketConfig;
@@ -35,7 +37,7 @@ export class WorldPlaceWebSocket {
 
   // Event callbacks
   public onPixelUpdate: ((update: PixelUpdateData) => void) | null = null;
-  public onCanvasData: ((data: CanvasData) => void) | null = null;
+  public onTiles: ((data: GetTilesResponse) => void) | null = null;
   public onError: ((error: ErrorData) => void) | null = null;
   public onConnectionInfo: ((info: ConnectionInfoData) => void) | null = null;
 
@@ -142,6 +144,7 @@ export class WorldPlaceWebSocket {
   }
 
   private handleMessage(message: Message): void {
+    console.log("Received message:", message);
     console.log("Received message:", message.type, message.data);
     
     switch (message.type) {
@@ -156,9 +159,9 @@ export class WorldPlaceWebSocket {
         });
         break;
         
-      case "canvas_data":
-        const canvasData = message.data as CanvasData;
-        this.onCanvasData?.(canvasData);
+      case "get_tiles_response":
+        const tilesData = message.data as GetTilesResponse;
+        this.onTiles?.(tilesData);
         break;
         
       case "error":
@@ -308,34 +311,24 @@ export class WorldPlaceWebSocket {
   }
   
 
-  public subscribeToArea(xMin: number, xMax: number, yMin: number, yMax: number): void {
-    const data: SubscribeAreaData = {
-      x_min: xMin,
-      x_max: xMax,
-      y_min: yMin,
-      y_max: yMax
-    };
+  public subscribeToArea(tileIds: string[]): void {
+    const data: SubscribeTileData = tileIds;
     this.sendMessage("subscribe_area", data);
   }
 
-  public unsubscribeFromArea(xMin: number, xMax: number, yMin: number, yMax: number): void {
-    const data: SubscribeAreaData = {
-      x_min: xMin,
-      x_max: xMax,
-      y_min: yMin,
-      y_max: yMax
-    };
+  public unsubscribeFromArea(tileIds: string[]): void {
+    const data: SubscribeTileData = tileIds;
     this.sendMessage("unsubscribe_area", data);
   }
 
-  public requestCanvasData(xMin: number, xMax: number, yMin: number, yMax: number): void {
-    const data: SubscribeAreaData = {
-      x_min: xMin,
-      x_max: xMax,
-      y_min: yMin,
-      y_max: yMax
+  public requestTiles(xMin: number, xMax: number, yMin: number, yMax: number): void {
+    const data: GetTilesData = {
+      ix_min: xMin,
+      ix_max: xMax,
+      iy_min: yMin,
+      iy_max: yMax
     };
-    this.sendMessage("get_canvas", data);
+    this.sendMessage("get_tiles",data)
   }
 
   // Cleanup
@@ -364,12 +357,12 @@ export function createWebSocket(config?: Partial<WebSocketConfig>) {
     connect: () => ws.connect(),
     disconnect: () => ws.disconnect(),
     placePixel: (x: number, y: number, color: string) => ws.placePixel(x, y, color),
-    subscribeToArea: (xMin: number, xMax: number, yMin: number, yMax: number) => 
-      ws.subscribeToArea(xMin, xMax, yMin, yMax),
-    requestCanvasData: (xMin: number, xMax: number, yMin: number, yMax: number) => 
-      ws.requestCanvasData(xMin, xMax, yMin, yMax),
-    unsubscribeFromArea: (xMin: number, xMax: number, yMin: number, yMax: number) => 
-      ws.unsubscribeFromArea(xMin, xMax, yMin, yMax),
+    subscribeToArea: (tileIds: string[]) => 
+      ws.subscribeToArea(tileIds),
+    requestTiles: (xMin: number, xMax: number, yMin: number, yMax: number) => 
+      ws.requestTiles(xMin, xMax, yMin, yMax),
+    unsubscribeFromArea: (tileIds: string[]) => 
+      ws.unsubscribeFromArea(tileIds),
     bulkPlacePixels: (pixels: PlacePixelData[]) => ws.bulkPlacePixels(pixels),
   };
 }

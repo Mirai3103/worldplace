@@ -5,27 +5,20 @@
 package database
 
 import (
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type PixelHistory struct {
-	Time     pgtype.Timestamptz `json:"time"`
-	Ix       int32              `json:"ix"`
-	Iy       int32              `json:"iy"`
-	ColorRgb int32              `json:"color_rgb"`
-	UserID   pgtype.UUID        `json:"user_id"`
-}
-
 type PixelsCurrent struct {
-	Ix        int32              `json:"ix"`
-	Iy        int32              `json:"iy"`
-	ColorRgb  int32              `json:"color_rgb"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
-	UpdatedBy pgtype.UUID        `json:"updated_by"`
+	TileID uuid.UUID `json:"tile_id"`
+	Ix     int16     `json:"ix"`
+	Iy     int16     `json:"iy"`
+	Color  []byte    `json:"color"`
 }
 
-type User struct {
-	ID        pgtype.UUID        `json:"id"`
-	Name      *string            `json:"name"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
+type Tile struct {
+	ID        uuid.UUID          `json:"id"`
+	TileX     int16              `json:"tile_x"`
+	TileY     int16              `json:"tile_y"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
